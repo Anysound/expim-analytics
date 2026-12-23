@@ -1,0 +1,24 @@
+{
+  "name": "expim-analytics",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Прототип модуля управленческой аналитики: юнит-экономика товаров на Ozon и Wildberries",
+  "engines": {
+    "node": ">=22"
+  },
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "concurrently -n api,web \"npm run start:dev -w @expim/api\" \"npm run dev -w @expim/web\"",
+    "build": "npm run build -w @expim/api && npm run build -w @expim/web",
+    "typecheck": "npm run typecheck -w @expim/api && npm run typecheck -w @expim/web",
+    "test": "npm test -w @expim/api && npm test -w @expim/web",
+    "db:migrate": "npm run db:migrate -w @expim/api",
+    "db:generate": "npm run db:generate -w @expim/api"
+  },
+  "devDependencies": {
+    "concurrently": "^10.1.0"
+  }
+}

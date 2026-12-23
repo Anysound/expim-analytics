@@ -1,0 +1,161 @@
+// Единая модель данных. Новые модули (склад, финансы) добавляют свои таблицы
+// и ссылаются на Product / Listing / Operation, а не заводят копии.
+generator client {
+  provider   = "prisma-client-js"
+  // Клиент без нативных бинарников: одинаково работает на Windows, macOS, Linux и в Docker
+  engineType = "client"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Marketplace {
+  OZON
+  WB
+}
+
+enum OperationType {
+  SALE
+  RETURN
+  COMMISSION
+  LOGISTICS
+  STORAGE
+  ADVERTISING
+  OTHER
+}
+
+enum ImportStatus {
+  RUNNING
+  SUCCESS
+  FAILED
+}
+
+/// Товар компании. Один на все маркетплейсы.
+model Product {
+  id           Int       @id @default(autoincrement())
+  sku          String    @unique
+  name         String
+  category     String
+  /// Срок поставки: от заказа до появления на складе маркетплейса
+  leadTimeDays Int       @map("lead_time_days")
+  listings     Listing[]
+  supplies     Supply[]
+
+  @@map("products")
+}
+
+/// Карточка товара на маркетплейсе. Связывает внешний ID (Ozon SKU, WB nmId) с нашим товаром.
+model Listing {
+  id          Int             @id @default(autoincrement())
+  productId   Int             @map("product_id")
+  marketplace Marketplace
+  externalId  String          @map("external_id")
+  product     Product         @relation(fields: [productId], references: [id])
+  operations  Operation[]
+  stocks      StockSnapshot[]
+  incoming    IncomingSupply[]
+
+  @@unique([marketplace, externalId])
+  @@index([productId])
+  @@map("listings")
+}
+
+/// Поступление от поставщика. Источник себестоимости.
+model Supply {
+  id         Int      @id @default(autoincrement())
+  externalId String   @unique @map("external_id")
+  productId  Int      @map("product_id")
+  receivedAt DateTime @map("received_at") @db.Date
+  quantity   Int
+  /// Себестоимость единицы с доставкой до склада, копейки
+  unitCost   Int      @map("unit_cost")
+  product    Product  @relation(fields: [productId], references: [id])
+
+  @@index([productId, receivedAt])
+  @@map("supplies")
+}
+
+/// Заказано, но ещё не принято на склад маркетплейса
+model IncomingSupply {
+  externalId String   @id @map("external_id")
+  listingId  Int      @map("listing_id")
+  expectedAt DateTime @map("expected_at") @db.Date
+  quantity   Int
+  listing    Listing  @relation(fields: [listingId], references: [id])
+
+  @@index([listingId, expectedAt])
+  @@map("incoming_supplies")
+}
+
+/// Журнал денежных операций маркетплейсов, приведённый к одному виду.
+/// Сумма со знаком: плюс - нам начислено, минус - удержано. Сумма всех строк = к перечислению.
+model Operation {
+  id                Int           @id @default(autoincrement())
+  marketplace       Marketplace
+  externalId        String        @map("external_id")
+  date              DateTime      @db.Date
+  type              OperationType
+  quantity          Int           @default(0)
+  amount            Int
+  /// null: операция не относится к товару (подписка) или товар не сопоставлен
+  listingId         Int?          @map("listing_id")
+  /// ID товара из отчёта. Заполнен при listingId = null, если товар не найден в справочнике
+  listingExternalId String?       @map("listing_external_id")
+  listing           Listing?      @relation(fields: [listingId], references: [id])
+
+  @@unique([marketplace, externalId])
+  @@index([date, listingId])
+  @@index([listingId, date])
+  @@map("operations")
+}
+
+/// Остаток на складах маркетплейса на конец дня.
+model StockSnapshot {
+  listingId Int      @map("listing_id")
+  date      DateTime @db.Date
+  quantity  Int
+  listing   Listing  @relation(fields: [listingId], references: [id])
+
+  @@id([listingId, date])
+  @@map("stock_snapshots")
+}
+
+model ImportRun {
+  id           Int          @id @default(autoincrement())
+  source       String
+  status       ImportStatus @default(RUNNING)
+  isDemo       Boolean      @map("is_demo")
+  periodFrom   DateTime     @map("period_from") @db.Date
+  periodTo     DateTime     @map("period_to") @db.Date
+  startedAt    DateTime     @default(now()) @map("started_at") @db.Timestamptz(3)
+  finishedAt   DateTime?    @map("finished_at") @db.Timestamptz(3)
+  received     Int          @default(0)
+  inserted     Int          @default(0)
+  updated      Int          @default(0)
+  attempts     Int          @default(0)
+  /// Итог "к перечислению" из отчёта маркетплейса, копейки. С ним сверяется журнал.
+  controlTotal BigInt?      @map("control_total")
+  error        String?
+
+  @@index([source, startedAt])
+  @@map("import_runs")
+}
+
+/// Журнал обращений к ИИ: стоимость, скорость и качество ответов.
+model AssistantCall {
+  id                Int      @id @default(autoincrement())
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  model             String
+  question          String
+  answer            String?
+  toolsUsed         String[] @map("tools_used")
+  unverifiedNumbers String[] @map("unverified_numbers")
+  inputTokens       Int      @default(0) @map("input_tokens")
+  outputTokens      Int      @default(0) @map("output_tokens")
+  latencyMs         Int      @default(0) @map("latency_ms")
+  error             String?
+
+  @@map("assistant_calls")
+}
